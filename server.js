@@ -43,8 +43,8 @@ async function fetchNewToken() {
           'authorization': 'dacd5a5a6a694f0bb0056c373faddf22',
           'content-type': 'application/json; charset=UTF-8',
           'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
-          'origin': 'https://web.sunwin.lt',
-          'referer': 'https://web.sunwin.lt/'
+          'origin': 'https://web.sunwin.watches',
+          'referer': 'https://web.sunwin.watches/'
         }
       }
     );
