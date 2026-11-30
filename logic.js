@@ -17,13 +17,15 @@ let id_phien_chua_co_kq = null;
 let patternHistory = []; // Lưu dãy T/X gần nhất
 let fullHistory = []; // Lưu danh sách toàn bộ phiên tối đa 300
 
-// Thông tin Token & Chữ ký (để null để server tự lấy token mới theo IP của server)
+// Thông tin Token & Chữ ký
 let currentWsToken = null;
 let currentSignature = null;
 let currentUsername = "SC_tool2m";
 let currentUserId = "2940079e-ceb2-448b-9c9b-7848c83cd4d3";
 let currentIpAddress = null;
 let currentTimestamp = Date.now();
+let activeWsUrl = 'wss://websocket.azhkthg1.net/websocket';
+let activeOrigin = 'https://web.sunwin.lotto';
 
 function buildMessagesToSend(wsToken, signature, username, userId, ipAddress, timestamp) {
   return [
@@ -44,57 +46,83 @@ function buildMessagesToSend(wsToken, signature, username, userId, ipAddress, ti
 
 let messagesToSend = [];
 
-async function fetchNewToken() {
-  try {
-    console.log('[🔄] Đang lấy Token mới từ Sunwin API...');
-    const response = await axios.post(
-      'https://api.azhkthg1.com/id',
-      {
-        "command": "loginToken",
-        "deviceId": "cYIQDLu11FfND1ot0JRg",
-        "hash": "b52c64a8cbeebd30642eaa5ffc1c99a4",
-        "platformId": 4,
-        "refreshToken": "599b798417b341c08829432a3f6371dd.df5fde11c1b243c2ab2f384b4736f57f",
-        "timestamp": "1796023096094"
-      },
-      {
-        headers: {
-          'authorization': 'c20434e28f99470783dc044e7b7054a9',
-          'content-type': 'application/json; charset=UTF-8',
-          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
-          'origin': 'https://web.sunwin.lotto',
-          'referer': 'https://web.sunwin.lotto/'
-        }
-      }
-    );
-
-    if (response.data && response.data.data && response.data.data.wsToken) {
-      const authData = response.data.data;
-      currentWsToken = authData.wsToken;
-      currentSignature = authData.signature;
-      currentUsername = authData.username || "SC_tool2m";
-      currentUserId = authData.userId;
-      currentIpAddress = authData.ipAddress || (authData.info && authData.info.ipAddress);
-
-      const infoObj = JSON.parse(Buffer.from(currentWsToken.split('.')[1], 'base64').toString('utf8'));
-      currentTimestamp = infoObj.timestamp || Date.now();
-
-      messagesToSend = buildMessagesToSend(currentWsToken, currentSignature, currentUsername, currentUserId, currentIpAddress, currentTimestamp);
-
-      console.log('[✅] Đã lấy token mới thành công! IP cấp:', currentIpAddress);
-      return currentWsToken;
-    } else {
-      console.error('[❌] Đăng nhập thất bại, không lấy được Token:', response.data);
-      return null;
-    }
-  } catch (error) {
-    if (error.response) {
-      console.error('[❌] Lỗi API SunWin:', error.response.status, error.response.data);
-    } else {
-      console.error('[❌] Lỗi khi gọi API báo danh:', error.message);
-    }
-    return null;
+// Danh sách các cổng API dự phòng của SunWin
+const API_CANDIDATES = [
+  {
+    apiUrl: 'https://api1.azhkthg1.net/id',
+    wsUrl: 'wss://websocket.azhkthg1.net/websocket',
+    origin: 'https://web.sunwin.lotto'
+  },
+  {
+    apiUrl: 'https://api1.azhkthg1.net/id',
+    wsUrl: 'wss://websocket.azhkthg1.net/websocket',
+    origin: 'https://web.sunwin.lt'
+  },
+  {
+    apiUrl: 'https://api.azhkthg1.com/id',
+    wsUrl: 'wss://websocket.azhkthg1.com/websocket',
+    origin: 'https://web.sunwin.lotto'
+  },
+  {
+    apiUrl: 'https://api100.azhkthg1.net/id',
+    wsUrl: 'wss://websocket.azhkthg1.net/websocket',
+    origin: 'https://web.sunwin.lotto'
   }
+];
+
+async function fetchNewToken() {
+  for (const item of API_CANDIDATES) {
+    try {
+      console.log(`[🔄] Đang thử lấy Token qua: ${item.apiUrl} (Origin: ${item.origin})...`);
+      const response = await axios.post(
+        item.apiUrl,
+        {
+          "command": "loginToken",
+          "deviceId": "cYIQDLu11FfND1ot0JRg",
+          "hash": "b52c64a8cbeebd30642eaa5ffc1c99a4",
+          "platformId": 4,
+          "refreshToken": "599b798417b341c08829432a3f6371dd.df5fde11c1b243c2ab2f384b4736f57f",
+          "timestamp": "1796023096094"
+        },
+        {
+          headers: {
+            'authorization': 'df2c54b2fb024645b7e9a87dc6a4ba9c',
+            'content-type': 'application/json; charset=UTF-8',
+            'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+            'origin': item.origin,
+            'referer': `${item.origin}/`
+          },
+          timeout: 7000
+        }
+      );
+
+      if (response.data && response.data.data && response.data.data.wsToken) {
+        const authData = response.data.data;
+        currentWsToken = authData.wsToken;
+        currentSignature = authData.signature;
+        currentUsername = authData.username || "SC_tool2m";
+        currentUserId = authData.userId;
+        currentIpAddress = authData.ipAddress || (authData.info && authData.info.ipAddress);
+
+        const infoObj = JSON.parse(Buffer.from(currentWsToken.split('.')[1], 'base64').toString('utf8'));
+        currentTimestamp = infoObj.timestamp || Date.now();
+
+        activeWsUrl = item.wsUrl;
+        activeOrigin = item.origin;
+
+        messagesToSend = buildMessagesToSend(currentWsToken, currentSignature, currentUsername, currentUserId, currentIpAddress, currentTimestamp);
+
+        console.log(`[✅] Lấy token thành công qua ${item.apiUrl}! IP cấp: ${currentIpAddress}`);
+        return currentWsToken;
+      }
+    } catch (error) {
+      const status = error.response ? error.response.status : error.message;
+      console.error(`[⚠️] Cổng ${item.apiUrl} thất bại (${status})`);
+    }
+  }
+
+  console.error('[❌] Tất cả các cổng API đều bị lỗi.');
+  return null;
 }
 
 // === WebSocket ===
@@ -130,11 +158,11 @@ async function connectWebSocket() {
   }
 
   ws = new WebSocket(
-    `wss://websocket.azhkthg1.com/websocket?token=${token}`,
+    `${activeWsUrl}?token=${token}`,
     {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-        "Origin": "https://web.sunwin.lotto"
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+        "Origin": activeOrigin
       }
     }
   );
