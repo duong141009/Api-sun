@@ -23,27 +23,52 @@ let id_phien_chua_co_kq = null;
 let patternHistory = []; // Lưu dãy T/X gần nhất
 let fullHistory = []; // Lưu danh sách toàn bộ phiên tối đa 300
 
-let messagesToSend = [];
+// Thông tin Token & Chữ ký mới nhất
+let currentWsToken = "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJnZW5kZXIiOjAsImNhblZpZXdTdGF0IjpmYWxzZSwiZGlzcGxheU5hbWUiOiJ5ZXVuaGFjb24iLCJib3QiOjAsImlzTWVyY2hhbnQiOmZhbHNlLCJ2ZXJpZmllZEJhbmtBY2NvdW50IjpmYWxzZSwicGxheUV2ZW50TG9iYnkiOmZhbHNlLCJjdXN0b21lcklkIjozOTE3NDE4ODQsImFmZklkIjoib3JnYW5pY19zdW4ud2luIiwiYmFubmVkIjpmYWxzZSwiYnJhbmQiOiJzdW4ud2luIiwiZW1haWwiOiIiLCJ0aW1lc3RhbXAiOjE3OTYwMjMwOTYxNzgsImxvY2tHYW1lcyI6W10sImFtb3VudCI6MCwibG9ja0NoYXQiOmZhbHNlLCJwaG9uZVZlcmlmaWVkIjpmYWxzZSwiaXBBZGRyZXNzIjoiMTQuMTkxLjE2NS43MiIsIm11dGUiOmZhbHNlLCJhdmF0YXIiOiJodHRwczovL2ltYWdlcy5zd2luc2hvcC5uZXQvaW1hZ2VzL2F2YXRhci9hdmF0YXJfMDkucG5nIiwicGxhdGZvcm1JZCI6NSwidXNlcklkIjoiMjk0MDA3OWUtY2ViMi00NDhiLTljOWItNzg0OGM4M2NkNGQzIiwiZW1haWxWZXJpZmllZCI6bnVsbCwicmVnVGltZSI6MTc5NTg2NTI2NjA1OSwicGhvbmUiOiIiLCJkZXBvc2l0IjpmYWxzZSwidXNlcm5hbWUiOiJTQ190b29sMm0ifQ.tQIb_nvQmVuYTj0s-eiAVEANGl8VSotfiXpoNli55o0";
+let currentSignature = "69D8C9C3BF3D013B7BE1407FBC3383954CB07610CF36BF6D4E8FADB4F76C897A81C475B870C309D20EDFAF2978963F101AABEDCB1CDED6E99593335161F389987A4A2F302865D6DA8154881DFB376B60088A979A8601EAE226740AE32EAEAC3EE3FAED54BAFA6557DB3B695764C94085C10A21678C155AD7AC43EF568609559B";
+let currentUsername = "SC_tool2m";
+let currentUserId = "2940079e-ceb2-448b-9c9b-7848c83cd4d3";
+let currentIpAddress = "14.191.165.72";
+let currentTimestamp = 1796023096187;
+
+function buildMessagesToSend(wsToken, signature, username, userId, ipAddress, timestamp) {
+  return [
+    [1, "MiniGame", username, "Dwong1410", {
+      "info": JSON.stringify({
+        "ipAddress": ipAddress,
+        "wsToken": wsToken,
+        "userId": userId,
+        "username": username,
+        "timestamp": timestamp
+      }),
+      "signature": signature
+    }],
+    [6, "MiniGame", "taixiuPlugin", { cmd: 1005 }],
+    [6, "MiniGame", "lobbyPlugin", { cmd: 10001 }]
+  ];
+}
+
+let messagesToSend = buildMessagesToSend(currentWsToken, currentSignature, currentUsername, currentUserId, currentIpAddress, currentTimestamp);
 
 async function fetchNewToken() {
   try {
-    console.log('[🔄] Đang lấy Token mới từ Sunwin...');
+    console.log('[🔄] Đang thử lấy Token mới từ Sunwin API...');
     const response = await axios.post(
-      'https://api1.azhkthg1.net/id',
+      'https://api.azhkthg1.com/id',
       {
         "command": "loginToken",
         "deviceId": "rtl0ymhCq6WorRYMHWsi",
         "hash": "b975787e5b4131d480b915ac813b6561",
-        "platformId": 4,
-        "refreshToken": "2740c85aa5fb4ba8b918e2d28e175416.66d6095b24ee41f08006eab3a276e689",
-        "timestamp": "1772377233050"
+        "platformId": 5,
+        "refreshToken": "599b798417b341c08829432a3f6371dd.df5fde11c1b243c2ab2f384b4736f57f",
+        "timestamp": "1796023096187"
       },
       {
         headers: {
-          'authorization': 'dacd5a5a6a694f0bb0056c373faddf22',
+          'authorization': '28f60406ac1e400a85f1ab2761879acd',
           'content-type': 'application/json; charset=UTF-8',
-          'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
-          'origin': 'https://web.sunwin.lotto/',
+          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+          'origin': 'https://web.sunwin.lotto',
           'referer': 'https://web.sunwin.lotto/'
         }
       }
@@ -51,39 +76,29 @@ async function fetchNewToken() {
 
     if (response.data && response.data.data && response.data.data.wsToken) {
       const authData = response.data.data;
-      const wsToken = authData.wsToken;
-      const signature = authData.signature;
-      const username = authData.username || "SC_tool1m";
-      const userId = authData.userId;
-      const ipAddress = authData.ipAddress || (authData.info && authData.info.ipAddress);
+      currentWsToken = authData.wsToken;
+      currentSignature = authData.signature;
+      currentUsername = authData.username || "SC_tool2m";
+      currentUserId = authData.userId;
+      currentIpAddress = authData.ipAddress || (authData.info && authData.info.ipAddress);
 
-      const infoObj = JSON.parse(Buffer.from(wsToken.split('.')[1], 'base64').toString('utf8'));
-      const timestamp = infoObj.timestamp || Date.now();
+      const infoObj = JSON.parse(Buffer.from(currentWsToken.split('.')[1], 'base64').toString('utf8'));
+      currentTimestamp = infoObj.timestamp || Date.now();
 
-      // Cập nhật lại mảng messagesToSend với ID mới
-      messagesToSend = [
-        [1, "MiniGame", username, "Dwong1410", {
-          "info": JSON.stringify({
-            "ipAddress": ipAddress,
-            "wsToken": wsToken,
-            "userId": userId,
-            "username": username,
-            "timestamp": timestamp
-          }),
-          "signature": signature
-        }],
-        [6, "MiniGame", "taixiuPlugin", { cmd: 1005 }],
-        [6, "MiniGame", "lobbyPlugin", { cmd: 10001 }]
-      ];
+      messagesToSend = buildMessagesToSend(currentWsToken, currentSignature, currentUsername, currentUserId, currentIpAddress, currentTimestamp);
 
       console.log('[✅] Đã lấy token mới thành công!');
-      return wsToken;
+      return currentWsToken;
     } else {
       console.error('[❌] Đăng nhập thất bại, không lấy được Token:', response.data);
       return null;
     }
   } catch (error) {
-    console.error('[❌] Lỗi khi gọi API báo danh:', error.message);
+    if (error.response) {
+      console.error('[❌] Lỗi API SunWin:', error.response.status, error.response.data);
+    } else {
+      console.error('[❌] Lỗi khi gọi API báo danh:', error.message);
+    }
     return null;
   }
 }
@@ -110,19 +125,22 @@ function duDoanTiepTheo(pattern) {
 }
 
 async function connectWebSocket() {
-  const currentToken = await fetchNewToken();
-  if (!currentToken) {
+  let token = currentWsToken;
+  if (!token) {
+    token = await fetchNewToken();
+  }
+  if (!token) {
     console.log('[⏳] Chờ 5 giây rồi thử lấy Token lại...');
     setTimeout(connectWebSocket, 5000);
     return;
   }
 
   ws = new WebSocket(
-    `wss://websocket.azhkthg1.net/websocket?token=${currentToken}`,
+    `wss://websocket.azhkthg1.com/websocket?token=${token}`,
     {
       headers: {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-        "Origin": "https://web.sunwin.lt/"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+        "Origin": "https://web.sunwin.lotto"
       }
     }
   );
