@@ -153,8 +153,21 @@ async function fetchNewToken() {
     console.error('[❌] Đăng nhập thất bại, không lấy được Token:', response.data);
     return { wsToken: null, authExpired };
   } catch (error) {
-    console.error('[❌] Lỗi khi gọi API báo danh:', error.message);
-    return { wsToken: null, authExpired: false };
+    const status = error.response?.status;
+    const serverHeader = error.response?.headers?.server;
+    const body = error.response?.data;
+    const bodyPreview =
+      typeof body === 'string'
+        ? body.replace(/\s+/g, ' ').slice(0, 160)
+        : body
+          ? JSON.stringify(body).slice(0, 160)
+          : '';
+    console.error(
+      `[❌] Lỗi khi gọi API báo danh: ${error.message}` +
+        (status ? ` (HTTP ${status}${serverHeader ? `, server: ${serverHeader}` : ''})` : '') +
+        (bodyPreview ? ` -> ${bodyPreview}` : '')
+    );
+    return { wsToken: null, authExpired: status === 403 };
   }
 }
 
