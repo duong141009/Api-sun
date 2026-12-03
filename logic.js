@@ -24,7 +24,11 @@ const LOGIN_PAYLOAD = {
 const MAX_HISTORY = 300;
 const RETRY_DELAY_MS = 5000;
 const AUTH_EXPIRED_RETRY_MS = 60000;
-const SYNC_COOLDOWN_MS = 5000;
+const SYNC_COOLDOWN_MS = 2000;
+const PING_INTERVAL_MS = 15000;
+const APP_PING_INTERVAL_MS = 5000;
+const STALE_SYNC_INTERVAL_MS = 20000;
+const ZOMBIE_TIMEOUT_MS = 20000;
 
 const DEFAULT_CURRENT_DATA = {
   'Phiên trước': null,
@@ -49,8 +53,15 @@ let messagesToSend = [];
 
 let ws = null;
 let pingInterval = null;
+let appPingInterval = null;
+let watchdogInterval = null;
 let reconnectTimeout = null;
+let startupTimeouts = [];
 let lastSyncRequestAt = 0;
+let isAlive = true;
+let lastActivityAt = 0;
+let lastGameMsgAt = 0;
+let kickedByServer = false;
 
 function buildLoginRequest() {
   if (process.env.SUNWIN_LOGIN_PAYLOAD) {
@@ -209,7 +220,10 @@ function rebuildHistory() {
 
   patternHistory = nextPattern;
   fullHistory = nextFullHistory;
-  currentData = fullHistory[0] || { ...DEFAULT_CURRENT_DATA };
+  currentData = fullHistory[0] ? { ...fullHistory[0] } : { ...DEFAULT_CURRENT_DATA };
+  if (idPhienChuaCoKq !== null && (currentData['phiên hiện tại'] === null || idPhienChuaCoKq > currentData['phiên hiện tại'])) {
+    currentData['phiên hiện tại'] = idPhienChuaCoKq;
+  }
 }
 
 function mergeSessions(items) {
@@ -243,20 +257,34 @@ function getLatestSid() {
   return rawSessions.length > 0 ? rawSessions[rawSessions.length - 1].sid : null;
 }
 
-function requestHistorySync(reason) {
+function requestHistorySync(reason, force = false) {
   const now = Date.now();
-  if (now - lastSyncRequestAt < SYNC_COOLDOWN_MS) return;
+  if (!force && now - lastSyncRequestAt < SYNC_COOLDOWN_MS) return;
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
   lastSyncRequestAt = now;
-  console.log(`[🔄] Phát hiện thiếu phiên (${reason}), đang gọi cmd 1005 để tự bù lịch sử...`);
+  console.log(`[🔄] Đồng bộ phiên (${reason}), đang gọi cmd 1005...`);
   ws.send(JSON.stringify([6, 'MiniGame', 'taixiuPlugin', { cmd: 1005 }]));
 }
 
 function handleWsMessage(message) {
   try {
-    const data = JSON.parse(message);
-    if (!Array.isArray(data) || typeof data[1] !== 'object' || data[1] === null) {
+    const rawStr = message.toString();
+    const data = JSON.parse(rawStr);
+    if (!Array.isArray(data)) {
+      return;
+    }
+
+    if (data[0] === 2) {
+      console.warn(`[⚠️] Server ngắt phiên game (${rawStr}), đang kết nối lại ngay...`);
+      kickedByServer = true;
+      if (ws) {
+        ws.terminate();
+      }
+      return;
+    }
+
+    if (typeof data[1] !== 'object' || data[1] === null) {
       return;
     }
 
@@ -264,8 +292,15 @@ function handleWsMessage(message) {
     const cmd = payload.cmd;
 
     if (cmd === 1005) {
-      if (payload.sid) {
-        idPhienChuaCoKq = Number(payload.sid);
+      lastGameMsgAt = Date.now();
+      if (payload.sid != null) {
+        const sidNum = Number(payload.sid);
+        if (Number.isFinite(sidNum)) {
+          idPhienChuaCoKq = sidNum;
+          if (currentData['phiên hiện tại'] === null || sidNum > currentData['phiên hiện tại']) {
+            currentData = { ...currentData, 'phiên hiện tại': sidNum };
+          }
+        }
       }
       if (Array.isArray(payload.htr) && payload.htr.length > 0) {
         const hadHistory = rawSessions.length > 0;
@@ -282,23 +317,45 @@ function handleWsMessage(message) {
       return;
     }
 
-    if (cmd === 1008 && payload.sid) {
+    if ((cmd === 1008 || cmd === 1002) && payload.sid != null) {
+      lastGameMsgAt = Date.now();
       const nextSid = Number(payload.sid);
+      if (!Number.isFinite(nextSid)) return;
+
       idPhienChuaCoKq = nextSid;
+      if (currentData['phiên hiện tại'] === null || nextSid > currentData['phiên hiện tại']) {
+        currentData = { ...currentData, 'phiên hiện tại': nextSid };
+      }
 
       const latestSid = getLatestSid();
       if (latestSid !== null && nextSid > latestSid + 1) {
-        requestHistorySync(`thiếu #${latestSid + 1}..#${nextSid - 1}`);
+        requestHistorySync(`thiếu #${latestSid + 1}..#${nextSid - 1}`, true);
       }
       return;
     }
 
-    if (cmd === 1003 && payload.gBB) {
-      const { d1, d2, d3 } = payload;
-      const rawSid = idPhienChuaCoKq ?? payload.sid ?? null;
+    if (cmd === 1003 || cmd === 1004) {
+      const d1 = Number(payload.d1);
+      const d2 = Number(payload.d2);
+      const d3 = Number(payload.d3);
+      if (
+        payload.d1 == null ||
+        payload.d2 == null ||
+        payload.d3 == null ||
+        !Number.isFinite(d1) ||
+        !Number.isFinite(d2) ||
+        !Number.isFinite(d3)
+      ) {
+        return;
+      }
 
-      if (rawSid === null) {
-        requestHistorySync('chưa nhận được mã phiên từ cmd 1008');
+      lastGameMsgAt = Date.now();
+      const rawSid = payload.sid ?? idPhienChuaCoKq ?? null;
+
+      if (rawSid === null || !Number.isFinite(Number(rawSid))) {
+        if (cmd === 1003) {
+          requestHistorySync('chưa nhận được mã phiên từ cmd 1008', true);
+        }
         return;
       }
 
@@ -317,7 +374,7 @@ function handleWsMessage(message) {
       }
 
       if (prevLatestSid !== null && sessionId > prevLatestSid + 1) {
-        requestHistorySync(`thiếu #${prevLatestSid + 1}..#${sessionId - 1}`);
+        requestHistorySync(`thiếu #${prevLatestSid + 1}..#${sessionId - 1}`, true);
       }
 
       idPhienChuaCoKq = null;
@@ -327,7 +384,38 @@ function handleWsMessage(message) {
   }
 }
 
+function clearConnectionTimers() {
+  if (pingInterval) {
+    clearInterval(pingInterval);
+    pingInterval = null;
+  }
+  if (appPingInterval) {
+    clearInterval(appPingInterval);
+    appPingInterval = null;
+  }
+  if (watchdogInterval) {
+    clearInterval(watchdogInterval);
+    watchdogInterval = null;
+  }
+  if (startupTimeouts.length > 0) {
+    for (const t of startupTimeouts) {
+      clearTimeout(t);
+    }
+    startupTimeouts = [];
+  }
+}
+
 async function connectWebSocket() {
+  clearConnectionTimers();
+  if (ws && ws.readyState !== WebSocket.CLOSED) {
+    try {
+      ws.terminate();
+    } catch {
+      // ignore
+    }
+    ws = null;
+  }
+
   const { wsToken, authExpired } = await fetchNewToken();
   if (!wsToken) {
     const delay = authExpired ? AUTH_EXPIRED_RETRY_MS : RETRY_DELAY_MS;
@@ -340,7 +428,7 @@ async function connectWebSocket() {
     return;
   }
 
-  ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(wsToken)}`, {
+  const socket = new WebSocket(`${WS_URL}?token=${encodeURIComponent(wsToken)}`, {
     family: 4,
     handshakeTimeout: 15000,
     headers: {
@@ -348,42 +436,80 @@ async function connectWebSocket() {
       Origin: ORIGIN
     }
   });
+  ws = socket;
 
-  ws.on('open', () => {
+  socket.on('open', () => {
+    if (socket !== ws) return;
     console.log('[✅] Đã kết nối WebSocket');
-    messagesToSend.forEach((msg, i) => {
+    isAlive = true;
+    kickedByServer = false;
+    lastActivityAt = Date.now();
+    lastGameMsgAt = Date.now();
+
+    startupTimeouts = messagesToSend.map((msg, i) =>
       setTimeout(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify(msg));
+        if (socket === ws && socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify(msg));
         }
-      }, i * 600);
-    });
+      }, i * 600)
+    );
 
-    if (pingInterval) clearInterval(pingInterval);
     pingInterval = setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.ping();
+      if (socket !== ws || socket.readyState !== WebSocket.OPEN) return;
+      if (!isAlive) {
+        console.warn('[⚠️] WebSocket không phản hồi ping (treo kết nối), đang kết nối lại...');
+        socket.terminate();
+        return;
       }
-    }, 15000);
+      isAlive = false;
+      socket.ping();
+    }, PING_INTERVAL_MS);
+
+    appPingInterval = setInterval(() => {
+      if (socket !== ws || socket.readyState !== WebSocket.OPEN) return;
+      socket.send(JSON.stringify([7, 'MiniGame', '1', 1]));
+    }, APP_PING_INTERVAL_MS);
+
+    watchdogInterval = setInterval(() => {
+      if (socket !== ws || socket.readyState !== WebSocket.OPEN) return;
+      const now = Date.now();
+      if (now - lastActivityAt > ZOMBIE_TIMEOUT_MS) {
+        console.warn('[⚠️] Kết nối WebSocket bị đứng (không có phản hồi), đang khởi động lại...');
+        socket.terminate();
+        return;
+      }
+      if (now - lastGameMsgAt > STALE_SYNC_INTERVAL_MS) {
+        requestHistorySync('kiểm tra phiên định kỳ');
+      }
+    }, 5000);
   });
 
-  ws.on('pong', () => {
-    console.log('[📶] Ping OK');
+  socket.on('pong', () => {
+    if (socket !== ws) return;
+    isAlive = true;
+    lastActivityAt = Date.now();
   });
 
-  ws.on('message', handleWsMessage);
+  socket.on('message', (msg) => {
+    if (socket !== ws) return;
+    isAlive = true;
+    lastActivityAt = Date.now();
+    handleWsMessage(msg);
+  });
 
-  ws.on('close', () => {
-    console.log('[🔌] Mất kết nối WebSocket. Đang bắt đầu lấy Token khởi động lại...');
+  socket.on('close', (code, reason) => {
+    if (socket !== ws) return;
+    const delay = kickedByServer ? 1000 : 3000;
+    kickedByServer = false;
+    console.log(`[🔌] Mất kết nối WebSocket (code=${code}${reason ? `, reason=${reason.toString()}` : ''}). Đang bắt đầu lấy Token khởi động lại...`);
+    ws = null;
     idPhienChuaCoKq = null;
-    if (pingInterval) {
-      clearInterval(pingInterval);
-      pingInterval = null;
-    }
-    scheduleReconnect(3000);
+    clearConnectionTimers();
+    scheduleReconnect(delay);
   });
 
-  ws.on('error', (err) => {
+  socket.on('error', (err) => {
+    if (socket !== ws) return;
     console.error('[⚠️] WebSocket lỗi:', err.message);
   });
 }
